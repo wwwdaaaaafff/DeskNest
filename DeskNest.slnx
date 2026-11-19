@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/DeskNest.Core/DeskNest.Core.csproj" />
+    <Project Path="src/DeskNest/DeskNest.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/DeskNest.Tests/DeskNest.Tests.csproj" />
+  </Folder>
+</Solution>

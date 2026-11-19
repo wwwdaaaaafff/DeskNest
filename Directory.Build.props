@@ -1,0 +1,9 @@
+<Project>
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Version>1.2.0</Version>
+    <ArtifactsPath>$(MSBuildThisFileDirectory).tools/build</ArtifactsPath>
+  </PropertyGroup>
+</Project>
+
