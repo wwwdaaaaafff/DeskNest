@@ -18,9 +18,9 @@
 
 ## Windows 桌面
 
-兼容模式使用普通非置顶 WPF 窗口，隐藏任务栏入口，显示时不主动获取焦点。透明圆角区域之外保留桌面交互空间。软件不依赖 Explorer 的 WorkerW、Progman 或窗口重设父级。托盘由 Windows Forms NotifyIcon 提供，普通组件窗口独立于 Explorer。若通过 Win+D 隐藏了组件，可再次切换显示桌面，或从托盘重新显示组件。
+分组与小组件维持在 Windows 桌面图标窗口上方的 Z 顺序，普通应用可以覆盖它们。点击组件时可以取得键盘焦点，组件仍留在桌面层。Explorer 移动桌面图标窗口时，DeskNest 会同步组件层级，支持 Win+D 显示桌面。组件保留独立的 WPF 窗口和原生输入，设置窗口及编辑对话框按普通窗口显示。[Win32 窗口层级](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowpos)
 
-位置使用 Windows 虚拟屏幕像素坐标，尺寸使用 WPF 设备无关单位。程序声明 PerMonitorV2，组件显示时根据目标屏幕工作区限制位置。显示拓扑改变或从休眠恢复会触发重新约束，保存的原位置仍可在原显示器重新接入后使用。
+位置使用 Windows 虚拟屏幕像素坐标，尺寸使用 WPF 设备无关单位。程序声明 PerMonitorV2，按屏幕排列、分辨率和缩放保存手动布局。显示配置变化或从休眠恢复时，优先使用当前配置的布局。首次切换时，手动放置的组件依据原工作区按比例调整，自动放置的小组件重新分列。旧布局的坐标能对应到当前屏幕时，会记录该屏幕作为适配基准。
 
 单击资源会请求 Windows Shell 使用默认关联打开。应用直接交给 Shell 打开 .lnk 与 .url。普通 .lnk 的参数与工作目录由 Shell 按快捷方式定义使用。Microsoft Store / AppsFolder 的系统标识直接添加尚未实现。开机启动由用户从界面启用，写入当前用户 Run 键。使用托盘退出时释放通知图标、互斥量与系统事件订阅。
 

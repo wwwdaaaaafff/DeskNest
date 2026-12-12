@@ -114,18 +114,17 @@ internal sealed class WindowsPlatform
         finally { DestroyIcon(icon); }
     }
 
-    public static void Place(Window window, int x, int y)
+    public static DisplayLayout ReadDisplayLayout() => new(Screen.AllScreens.Select(screen =>
+        new DisplayScreen(screen.Bounds, screen.WorkingArea, ScaleAt(screen.Bounds.Left, screen.Bounds.Top), screen.Primary)));
+
+    public static void Place(Window window, (System.Drawing.Rectangle Bounds, double DpiScale) placement)
     {
         var handle = new WindowInteropHelper(window).Handle;
         if (handle == 0) return;
-        var screen = Screen.FromPoint(new System.Drawing.Point(x, y));
-        var area = screen.WorkingArea;
-        var scale = ScaleAt(x, y);
-        int width = Math.Min(area.Width, (int)Math.Ceiling(window.Width * scale));
-        int height = Math.Min(area.Height, (int)Math.Ceiling(window.Height * scale));
-        x = Math.Clamp(x, area.Left, area.Right - width);
-        y = Math.Clamp(y, area.Top, area.Bottom - height);
-        if (!SetWindowPos(handle, 0, x, y, width, height, 0x0004 | 0x0010))
+        var (bounds, scale) = placement;
+        window.Width = bounds.Width / scale;
+        window.Height = bounds.Height / scale;
+        if (!SetWindowPos(handle, 0, bounds.X, bounds.Y, bounds.Width, bounds.Height, 0x0004 | 0x0010))
             throw new Win32Exception(Marshal.GetLastWin32Error());
     }
 
@@ -139,7 +138,7 @@ internal sealed class WindowsPlatform
         SetWindowLong(handle, extendedStyle, (style | toolWindow) & ~appWindow);
     }
 
-    public static double ScaleAt(int x, int y)
+    static double ScaleAt(int x, int y)
     {
         var monitor = MonitorFromPoint(new PointNative(x, y), 2);
         var result = GetDpiForMonitor(monitor, 0, out uint dpi, out _);

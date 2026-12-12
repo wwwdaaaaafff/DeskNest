@@ -42,7 +42,8 @@ internal sealed partial class UtilityWindow : Window
         AllowsTransparency = true;
         Background = Brushes.Transparent;
         ShowInTaskbar = false;
-        SourceInitialized += (_, _) => WindowsPlatform.ExcludeFromAppSwitching(this);
+        SourceInitialized += (_, _) => app.DesktopLayer.Register(this);
+        DpiChanged += app.OnWindowDpiChanged;
         ShowActivated = false;
         FontFamily = (FontFamily)FindResource("InterfaceFont");
         UseLayoutRounding = true;
@@ -154,14 +155,16 @@ internal sealed partial class UtilityWindow : Window
 
     public void Reposition()
     {
-        if (widget.X is int x && widget.Y is int y)
+        var displays = app.Displays;
+        var placement = displays.Find(widget.DisplayPlacements);
+        if (placement is { Automatic: false })
         {
-            WindowsPlatform.Place(this, x, y);
+            WindowsPlatform.Place(this, displays.Fit(placement, placement.X, placement.Y, placement.Width, placement.Height));
             return;
         }
-        var area = System.Windows.Forms.Screen.PrimaryScreen?.WorkingArea ?? default;
-        var (defaultX, defaultY) = app.DefaultWidgetPosition(widget, area, WindowsPlatform.ScaleAt(area.Left, area.Top));
-        WindowsPlatform.Place(this, widget.X ?? defaultX, widget.Y ?? defaultY);
+        var primary = displays.Primary;
+        var bounds = app.DefaultWidgetBounds(widget, primary.WorkArea, primary.DpiScale);
+        WindowsPlatform.Place(this, (bounds, primary.DpiScale));
     }
 
     public void Refresh()
@@ -407,9 +410,10 @@ internal sealed partial class UtilityWindow : Window
         if (widget.Kind == WidgetKind.Countdown) AddMenu(menu, "设置倒数日…", EditCountdown);
         if (widget.Kind == WidgetKind.Photos) AddPhotoMenu(menu);
         var sizes = new MenuItem { Header = "大小" };
+        double width = app.Displays.Find(widget.DisplayPlacements)?.Width ?? WidthFor(widget);
         foreach (double scale in new[] { .75, 1, 1.25, 1.5, 1.75 })
         {
-            var size = new MenuItem { Header = $"{scale:P0}", IsChecked = Math.Abs(ScaleFor(widget) - scale) < .005 };
+            var size = new MenuItem { Header = $"{scale:P0}", IsChecked = Math.Abs(width / CardWidth - scale) < .005 };
             size.Click += (_, _) => CommitScale(scale);
             sizes.Items.Add(size);
         }

@@ -13,6 +13,7 @@ internal sealed class WidgetWindow : Window
     readonly int index;
     readonly Border surface = new();
     readonly DockPanel layout = new();
+    readonly Grid frame = new();
     readonly Dictionary<string, (ImageSource? Icon, bool Missing)> iconCache = new(StringComparer.OrdinalIgnoreCase);
     CancellationTokenSource? iconLoad;
     Task iconRendering = Task.CompletedTask;
@@ -37,7 +38,8 @@ internal sealed class WidgetWindow : Window
         AllowsTransparency = true;
         Background = Brushes.Transparent;
         ShowInTaskbar = false;
-        SourceInitialized += (_, _) => WindowsPlatform.ExcludeFromAppSwitching(this);
+        SourceInitialized += (_, _) => app.DesktopLayer.Register(this);
+        DpiChanged += app.OnWindowDpiChanged;
         ShowActivated = false;
         FontFamily = (FontFamily)FindResource("InterfaceFont");
         UseLayoutRounding = true;
@@ -51,9 +53,9 @@ internal sealed class WidgetWindow : Window
             if (e.Key == Key.Escape && viewModel.Expanded) { e.Handled = true; SetExpanded(false); }
         };
         Closed += (_, _) => CancelIconLoad();
-        var frame = new Grid { Margin = new Thickness(3) };
+        surface.Margin = new Thickness(3);
         frame.Children.Add(surface);
-        Content = frame;
+        Content = new Viewbox { Stretch = Stretch.Uniform, Child = frame };
         surface.Child = layout;
         Refresh();
     }
@@ -76,9 +78,32 @@ internal sealed class WidgetWindow : Window
 
     public void Reposition()
     {
-        var origin = System.Windows.Forms.Screen.PrimaryScreen?.WorkingArea.Location ?? default;
+        var displays = app.Displays;
+        var placement = displays.Find(Group.DisplayPlacements);
+        SetFrameSize(placement?.Width ?? Group.Width, placement?.Height ?? Group.Height);
+        var origin = displays.Primary.WorkArea.Location;
         int offset = 44 + (index % 8) * 29;
-        WindowsPlatform.Place(this, Group.X ?? origin.X + offset, Group.Y ?? origin.Y + offset);
+        int x = placement?.X ?? Group.X ?? origin.X + offset;
+        int y = placement?.Y ?? Group.Y ?? origin.Y + offset;
+        if (!displays.Contains(x, y))
+            (x, y) = (origin.X + offset, origin.Y + offset);
+        WindowsPlatform.Place(this, displays.Fit(placement, x, y, frame.Width, frame.Height));
+    }
+
+    void SetFrameSize(double width, double height)
+    {
+        frame.Width = viewModel.IsMini ? 144 : viewModel.Expanded ? Math.Max(410, width) : width;
+        frame.Height = viewModel.IsMini ? 95 : viewModel.IsCollapsed ? 46 :
+            viewModel.Expanded ? Math.Max(390, height) : height;
+    }
+
+    void SavePlacement(double width, double height)
+    {
+        var previous = Group.DisplayPlacements;
+        var (x, y) = WindowsPlatform.Position(this);
+        Group.DisplayPlacements = app.Displays.Record(previous, x, y, width, height);
+        if (!app.Save()) Group.DisplayPlacements = previous;
+        Reposition();
     }
 
     public void Refresh()
@@ -98,9 +123,13 @@ internal sealed class WidgetWindow : Window
         surface.CornerRadius = new CornerRadius(Group.Radius);
         surface.Padding = new Thickness(viewModel.IsMini ? 5 : 7);
         Title = $"DeskNest · {Group.Name}";
-        Width = viewModel.IsMini ? 144 : viewModel.Expanded ? Math.Max(410, Group.Width) : Group.Width;
-        Height = viewModel.IsMini ? 95 : viewModel.IsCollapsed ? 46 :
-            viewModel.Expanded ? Math.Max(390, Group.Height) : Group.Height;
+        if (!IsVisible)
+        {
+            var placement = app.Displays.Find(Group.DisplayPlacements);
+            SetFrameSize(placement?.Width ?? Group.Width, placement?.Height ?? Group.Height);
+            Width = frame.Width;
+            Height = frame.Height;
+        }
         layout.Children.Clear();
         layout.LastChildFill = true;
         resourceHost = null;
@@ -188,17 +217,25 @@ internal sealed class WidgetWindow : Window
             marker.SetValue(TextBlock.TextAlignmentProperty, TextAlignment.Center);
             thumbTemplate.VisualTree = marker;
             thumb.Template = thumbTemplate;
-            thumb.DragDelta += (_, e) =>
+            Point start = default;
+            double startWidth = 0, startHeight = 0;
+            thumb.DragStarted += (_, _) =>
             {
-                Width = Math.Clamp(Width + e.HorizontalChange, 245, 1600);
-                Height = Math.Clamp(Height + e.VerticalChange, 150, 1100);
+                start = PointToScreen(Mouse.GetPosition(this));
+                (startWidth, startHeight) = (Width, Height);
             };
-            thumb.DragCompleted += (_, _) =>
+            thumb.DragDelta += (_, _) =>
             {
-                Group.Width = Width;
-                Group.Height = Height;
-                app.Save();
-                Reposition();
+                var delta = PointToScreen(Mouse.GetPosition(this)) - start;
+                var dpi = VisualTreeHelper.GetDpi(this);
+                Width = Math.Clamp(startWidth + delta.X / dpi.DpiScaleX, Math.Min(245, startWidth), 1600);
+                Height = Math.Clamp(startHeight + delta.Y / dpi.DpiScaleY, Math.Min(150, startHeight), 1100);
+                SetFrameSize(Width, Height);
+            };
+            thumb.DragCompleted += (_, e) =>
+            {
+                if (e.Canceled) Reposition();
+                else SavePlacement(Width, Height);
             };
             DockPanel.SetDock(thumb, Dock.Right);
             footer.Children.Add(thumb);
@@ -235,9 +272,14 @@ internal sealed class WidgetWindow : Window
         handle.MouseLeftButtonDown += (_, e) =>
         {
             if (!CanMove || e.ButtonState != MouseButtonState.Pressed) return;
+            var before = WindowsPlatform.Position(this);
             DragMove();
-            (Group.X, Group.Y) = WindowsPlatform.Position(this);
-            app.Save();
+            if (WindowsPlatform.Position(this) == before) return;
+            var placement = app.Displays.Find(Group.DisplayPlacements);
+            var width = viewModel.IsMini || viewModel.Expanded ? placement?.Width ?? Group.Width : Width;
+            var height = viewModel.IsMini || viewModel.Expanded || viewModel.IsCollapsed
+                ? placement?.Height ?? Group.Height : Height;
+            SavePlacement(width, height);
         };
         return handle;
     }

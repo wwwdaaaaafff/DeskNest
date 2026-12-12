@@ -13,6 +13,8 @@ public sealed class DesktopWidget
     public bool Locked { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public double Scale { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, DisplayPlacement>? DisplayPlacements { get; set; }
     public CountdownItem? Countdown { get; set; }
     public List<AquariumState>? AdditionalFish { get; set; }
     public WeatherLocation? Location { get; set; }

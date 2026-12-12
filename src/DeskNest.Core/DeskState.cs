@@ -36,6 +36,8 @@ public sealed class Group
     public int? Y { get; set; }
     public double Width { get; set; } = 340;
     public double Height { get; set; } = 255;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, DisplayPlacement>? DisplayPlacements { get; set; }
     public int Columns { get; set; } = 4;
     public int IconSize { get; set; } = 32;
     public int Spacing { get; set; } = 4;
@@ -105,6 +107,7 @@ public static class GroupOperations
         copy.Name += " 副本";
         copy.X = null;
         copy.Y = null;
+        copy.DisplayPlacements = null;
         foreach (var item in copy.Items) item.Id = Guid.NewGuid();
         return copy;
     }

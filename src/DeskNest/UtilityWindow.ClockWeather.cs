@@ -21,9 +21,9 @@ internal sealed partial class UtilityWindow
             grip.MouseLeftButtonDown += (_, e) =>
             {
                 if (e.ButtonState != MouseButtonState.Pressed) return;
+                var before = WindowsPlatform.Position(this);
                 DragMove();
-                (widget.X, widget.Y) = WindowsPlatform.Position(this);
-                app.Save();
+                if (WindowsPlatform.Position(this) != before) CommitScale(Width / CardWidth, moved: true);
             };
             card.Children.Add(grip);
             var marker = new FrameworkElementFactory(typeof(TextBlock));
@@ -40,7 +40,7 @@ internal sealed partial class UtilityWindow
             resize.DragStarted += (_, _) =>
             {
                 start = PointToScreen(Mouse.GetPosition(this));
-                original = ScaleFor(widget);
+                original = Width / CardWidth;
             };
             resize.DragDelta += (_, _) =>
             {
@@ -48,23 +48,27 @@ internal sealed partial class UtilityWindow
                 double dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
                 double height = HeightFor(widget.Kind);
                 double scale = Math.Clamp(original + (delta.X * CardWidth + delta.Y * height) /
-                    (dpi * (CardWidth * CardWidth + height * height)), .75, 1.75);
+                    (dpi * (CardWidth * CardWidth + height * height)), Math.Min(.75, original), 1.75);
                 Width = CardWidth * scale;
                 Height = height * scale;
             };
-            resize.DragCompleted += (_, e) => CommitScale(e.Canceled ? original : Width / CardWidth);
+            resize.DragCompleted += (_, e) =>
+            {
+                if (e.Canceled) Reposition();
+                else CommitScale(Width / CardWidth);
+            };
             card.Children.Add(resize);
         }
         surface.Child = card;
     }
 
-    void CommitScale(double scale)
+    void CommitScale(double scale, bool moved = false)
     {
-        double previous = widget.Scale;
-        widget.Scale = scale;
-        if (!app.Save()) widget.Scale = previous;
-        Width = WidthFor(widget);
-        Height = HeightFor(widget);
+        var previous = widget.DisplayPlacements;
+        var (x, y) = WindowsPlatform.Position(this);
+        widget.DisplayPlacements = app.Displays.Record(previous, x, y, CardWidth * scale,
+            HeightFor(widget.Kind) * scale, automatic: !moved && app.UsesAutomaticPosition(widget));
+        if (!app.Save()) widget.DisplayPlacements = previous;
         Refresh();
         app.RepositionUtilities();
     }

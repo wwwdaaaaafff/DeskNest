@@ -19,6 +19,9 @@ public partial class App : Application
     System.Drawing.Icon? trayIcon;
     Window? settings;
     DispatcherTimer? displayTimer;
+    bool displayRefreshRequested;
+    internal DisplayLayout Displays { get; private set; } = null!;
+    internal DesktopLayer DesktopLayer { get; } = new();
     public DeskState State { get; private set; } = new();
     public bool Editing { get; private set; }
     ConfigStore store = null!;
@@ -52,6 +55,7 @@ public partial class App : Application
             if (!ownsInstance) { Shutdown(2); return; }
 
             State = store.Load();
+            RefreshDisplayLayout();
             Desktop = new DesktopItems(directory, smoke
                 ? Path.Combine(directory, "TestDesktop")
                 : Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
@@ -142,6 +146,7 @@ public partial class App : Application
     public void ToggleVisibility()
     {
         State.Hidden = !State.Hidden;
+        if (!State.Hidden) RefreshDisplayLayout();
         foreach (var widget in windows.Values)
         {
             if (State.Hidden) widget.HideWidget();
@@ -203,33 +208,49 @@ public partial class App : Application
         foreach (var window in utilities.Values.Where(window => window.IsVisible)) window.Reposition();
     }
 
-    internal (int X, int Y) DefaultWidgetPosition(DesktopWidget widget, System.Drawing.Rectangle area, double scale)
+    void RefreshDisplayLayout() => RefreshDisplayLayout(WindowsPlatform.ReadDisplayLayout());
+
+    void RefreshDisplayLayout(DisplayLayout displays)
     {
-        int gap = (int)Math.Ceiling(10 * scale);
-        var automatic = State.Widgets.Where(item => item == widget || (item.X is null && item.Y is null)).ToList();
-        int right = area.Right - gap;
-        int y = area.Top + gap;
-        int columnWidth = 0;
-        var column = new List<(DesktopWidget Item, int Y)>();
-        foreach (var item in automatic)
+        Displays = displays;
+        // Older layouts only store absolute positions. Capture their reference screen when it is available.
+        bool migrated = false;
+        foreach (var group in State.Groups)
         {
-            int height = (int)Math.Ceiling(UtilityWindow.HeightFor(item) * scale);
-            if (column.Count > 0 && y + height + gap > area.Bottom)
+            if (Displays.Find(group.DisplayPlacements) is null &&
+                group.X is int x && group.Y is int y && Displays.Contains(x, y))
             {
-                int index = column.FindIndex(entry => entry.Item == widget);
-                if (index >= 0)
-                    return (Math.Max(area.Left, right - columnWidth), column[index].Y);
-                right -= columnWidth + gap;
-                y = area.Top + gap;
-                columnWidth = 0;
-                column.Clear();
+                group.DisplayPlacements = Displays.Record(group.DisplayPlacements, x, y, group.Width, group.Height);
+                migrated = true;
             }
-            columnWidth = Math.Max(columnWidth, (int)Math.Ceiling(UtilityWindow.WidthFor(item) * scale));
-            column.Add((item, y));
-            y += height + gap;
         }
-        return (Math.Max(area.Left, right - columnWidth), column.FirstOrDefault(entry => entry.Item == widget).Y);
+        foreach (var widget in State.Widgets)
+        {
+            if (Displays.Find(widget.DisplayPlacements) is null &&
+                widget.X is int x && widget.Y is int y && Displays.Contains(x, y))
+            {
+                widget.DisplayPlacements = Displays.Record(widget.DisplayPlacements, x, y,
+                    UtilityWindow.WidthFor(widget), UtilityWindow.HeightFor(widget));
+                migrated = true;
+            }
+        }
+        if (migrated) Save(reportFailure: false);
     }
+
+    internal System.Drawing.Rectangle DefaultWidgetBounds(DesktopWidget widget, System.Drawing.Rectangle area, double scale)
+    {
+        var automatic = State.Widgets.Where(item => item == widget || UsesAutomaticPosition(item)).ToList();
+        var sizes = automatic.Select(item =>
+        {
+            var placement = Displays.Find(item.DisplayPlacements);
+            return new System.Drawing.SizeF((float)(placement?.Width ?? UtilityWindow.WidthFor(item)),
+                (float)(placement?.Height ?? UtilityWindow.HeightFor(item)));
+        }).ToArray();
+        return DisplayLayout.ArrangeAutomatic(area, scale, sizes)[automatic.IndexOf(widget)];
+    }
+
+    internal bool UsesAutomaticPosition(DesktopWidget item) =>
+        Displays.Find(item.DisplayPlacements) is not { Automatic: false };
 
     internal void RemoveWidget(DesktopWidget widget, Window owner)
     {
@@ -354,18 +375,25 @@ public partial class App : Application
         settings.Show();
     }
 
-    void OnDisplayChange(object? sender, EventArgs e) => Dispatcher.BeginInvoke(new Action(ScheduleReposition));
+    void OnDisplayChange(object? sender, EventArgs e) => Dispatcher.BeginInvoke(new Action(() => ScheduleReposition(force: true)));
+    internal void OnWindowDpiChanged(object sender, DpiChangedEventArgs e) => ScheduleReposition(force: false);
     void OnPowerChange(object sender, PowerModeChangedEventArgs e)
     {
         if (e.Mode == PowerModes.Resume) OnDisplayChange(sender, e);
     }
 
-    void ScheduleReposition()
+    void ScheduleReposition(bool force)
     {
+        displayRefreshRequested |= force;
         displayTimer ??= new DispatcherTimer(TimeSpan.FromMilliseconds(350), DispatcherPriority.Background,
             (_, _) =>
             {
                 displayTimer!.Stop();
+                bool forceRefresh = displayRefreshRequested;
+                displayRefreshRequested = false;
+                var displays = WindowsPlatform.ReadDisplayLayout();
+                if (!forceRefresh && displays.Configuration == Displays.Configuration) return;
+                RefreshDisplayLayout(displays);
                 foreach (var window in windows.Values.Where(window => window.IsVisible)) window.Reposition();
                 foreach (var window in utilities.Values.Where(window => window.IsVisible)) window.Reposition();
             }, Dispatcher);
@@ -455,6 +483,7 @@ public partial class App : Application
             if (settings is not null || !window.IsVisible)
                 throw new InvalidOperationException("Closing settings affected the application.");
             await RunUtilitiesSmoke();
+            RunDesktopLayerSmoke(window, utilities[WidgetKind.Notes]);
             await RunNewWidgetsSmoke();
             await RunMediaAndCodexSmoke();
             ToggleTheme();
@@ -477,6 +506,33 @@ public partial class App : Application
         }
         catch (Exception ex) { Log(ex); Shutdown(1); }
     }
+
+    static void RunDesktopLayerSmoke(WidgetWindow group, UtilityWindow utility)
+    {
+        var application = new Window { Title = "DeskNest window order test", Width = 320, Height = 200 };
+        application.Show();
+        try
+        {
+            var applicationHandle = new System.Windows.Interop.WindowInteropHelper(application).Handle;
+            foreach (var widget in new Window[] { group, utility })
+            {
+                widget.Hide();
+                widget.Show();
+                widget.Activate();
+
+                // An application keeps priority even if a card is shown again or takes focus.
+                var widgetHandle = new System.Windows.Interop.WindowInteropHelper(widget).Handle;
+                var above = GetWindow(widgetHandle, 3); // GW_HWNDPREV
+                while (above != 0 && above != applicationHandle) above = GetWindow(above, 3);
+                if (above != applicationHandle)
+                    throw new InvalidOperationException($"An application window was covered by {widget.Title}.");
+            }
+        }
+        finally { application.Close(); }
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern nint GetWindow(nint window, uint relation);
 
     async Task RunUtilitiesSmoke()
     {
@@ -501,11 +557,7 @@ public partial class App : Application
         ToggleEditing();
 
         var area = new System.Drawing.Rectangle(0, 0, 1440, 840);
-        var positions = State.Widgets.Select(widget =>
-        {
-            var (x, y) = DefaultWidgetPosition(widget, area, 1);
-            return new System.Drawing.Rectangle(x, y, UtilityWindow.CardWidth, UtilityWindow.HeightFor(widget.Kind));
-        }).ToArray();
+        var positions = State.Widgets.Select(widget => DefaultWidgetBounds(widget, area, 1)).ToArray();
         for (int i = 0; i < positions.Length; i++)
         {
             if (!area.Contains(positions[i]) || positions.Take(i).Any(other => other.IntersectsWith(positions[i])))
@@ -736,9 +788,12 @@ public partial class App : Application
         sizes.Items.OfType<MenuItem>().ElementAt(2).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         countdown.UpdateLayout();
         var savedCountdown = store.Load().Widgets.Single(item => item.Kind == WidgetKind.Countdown);
-        if (savedCountdown.Scale != 1.25 || savedCountdown.Countdown != countdownData.Countdown ||
-            Math.Abs(countdown.ActualWidth - 375) > 1 || !HasText(countdown, "12 天"))
-            throw new InvalidOperationException($"Countdown or scale check failed (width {countdown.ActualWidth}, scale {savedCountdown.Scale}, label visible {HasText(countdown, "12 天")}).");
+        var savedSize = Displays.Find(savedCountdown.DisplayPlacements);
+        var primary = Displays.Primary;
+        double expectedWidth = DefaultWidgetBounds(countdownData, primary.WorkArea, primary.DpiScale).Width / primary.DpiScale;
+        if (savedSize is not { Width: 375, Automatic: true } || savedCountdown.Countdown != countdownData.Countdown ||
+            Math.Abs(countdown.ActualWidth - expectedWidth) > 1 || !HasText(countdown, "12 天"))
+            throw new InvalidOperationException($"Countdown or scale check failed (width {countdown.ActualWidth}, saved width {savedSize?.Width}, label visible {HasText(countdown, "12 天")}).");
         Capture(countdown, "countdown");
 
         AddWidget(WidgetKind.Photos);
