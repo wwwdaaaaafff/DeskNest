@@ -2,11 +2,11 @@
 
 DeskNest 是 Windows 桌面整理工具。分组保存资源引用，可原地隐藏个人桌面上的文件、文件夹和快捷方式。收纳后仍能从分组或原路径打开。桌面小组件包括时钟、天气、计划表、便签、专注计时、鱼缸、翻译、倒数日和系统媒体控制。
 
+![DeskNest 的桌面卡片与紧凑列表](docs/desktop-preview.png)
+
 ## 直接运行
 
 本仓库不包含编译好的程序。请先按下方「从源码构建」中的发布步骤生成 Windows x64 自包含版本，再双击生成的 `artifacts/DeskNest-win-x64/DeskNest.exe`，无需安装 .NET 运行时。若已有 DeskNest 实例，从系统托盘选「退出 DeskNest」后再打开新版本。首次启动会创建「我的收纳」，管理入口在系统托盘。
-
-[查看桌面卡片与紧凑列表示例](docs/desktop-preview.png)。
 
 ## 日常使用
 
